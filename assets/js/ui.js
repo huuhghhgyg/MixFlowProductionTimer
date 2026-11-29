@@ -9,28 +9,14 @@ function findClosestInComposedPath(event, selector) {
 }
 
 export function updateTimerDisplay(startTime) {
-    if (!startTime) {
-        document.getElementById('currentTimer').textContent = '00:00:00';
-        document.querySelector('.fullscreen-mode .timer').textContent = '00:00:00';
-        return;
-    }
-
-    const now = Date.now();
-    const elapsedMs = now - startTime;
-    const timeStr = Timer.formatMilliseconds(elapsedMs);
-
+    const timeStr = startTime ? Timer.formatMilliseconds(Date.now() - startTime) : '00:00:00';
     document.getElementById('currentTimer').textContent = timeStr;
 
-    // 更新全屏模式的显示
-    const fullscreenTimer = document.querySelector('.fullscreen-mode .timer');
-    if (fullscreenTimer) {
-        if (window.innerWidth <= 768) {
-            const [hours, minutes, seconds] = timeStr.split(':');
-            fullscreenTimer.innerHTML = `${hours}:<br>${minutes}:<br>${seconds}`;
-        } else {
-            fullscreenTimer.textContent = timeStr;
-        }
-    }
+    const [hours, minutes, seconds] = timeStr.split(':');
+    const [hoursDisplay, minutesDisplay, secondsDisplay] = document.getElementById('fullscreenTimer').children;
+    hoursDisplay.textContent = `${hours}:`;
+    minutesDisplay.textContent = `${minutes}:`;
+    secondsDisplay.textContent = seconds;
 }
 
 class UI {
@@ -93,7 +79,6 @@ class UI {
         this.stopActivityButton = document.querySelector('#stopActivityButton');
         this.taskList = document.querySelector('#taskList');
         this.currentTaskNameSpan = document.querySelector('#currentTaskName');
-        this.currentTimerSpan = document.querySelector('#currentTimer');
         this.historyLogDiv = document.querySelector('#historyLog');
         this.historyScrollContainer = document.querySelector('#log-scroll-container');
         this.historyPage = 0;
@@ -113,9 +98,10 @@ class UI {
         this.timeoutEnabledInput = document.querySelector('#timeoutEnabled');
 
         // Fullscreen elements
-        this.fullscreenMode = document.querySelector('.fullscreen-mode');
+        this.appPage = document.querySelector('#appPage');
+        this.fullscreenMode = document.querySelector('#fullscreenMode');
         this.fullscreenToggle = document.querySelector('.fullscreen-toggle');
-        this.fullscreenTimer = document.querySelector('.fullscreen-mode .timer');
+        this.focusBeforeFullscreen = null;
         this.fullscreenTransitioning = false;
         this.fullscreenTransitionTimer = null;
         this.taskChips = document.querySelector('.task-chips');
@@ -466,8 +452,6 @@ class UI {
         this.updateCurrentActivityDisplay();
         this.calculateAndRenderMetrics();
         this.renderHistory({ reset: true }); // 增加这行，确保活动日志随状态更新
-        Charts.updateGanttChart();
-        this.updateFullscreenDisplay();
     }
 
     getMotionMs(variableName, fallbackMs) {
@@ -522,7 +506,6 @@ class UI {
             this.updateCurrentActivityDisplay();
             this.renderTasks();
             this.calculateAndRenderMetrics();
-            Charts.updateGanttChart();
         });
     }
 
@@ -531,7 +514,6 @@ class UI {
             this.updateCurrentActivityDisplay();
             this.renderTasks();
             this.calculateAndRenderMetrics();
-            Charts.updateGanttChart();
         });
     }
 
@@ -745,7 +727,7 @@ class UI {
 
     calculateAndRenderMetrics() {
         this.taskMetricsDiv.innerHTML = '';
-        const selectedDate = Charts.datePicker?.valueAsDate || new Date();
+        const selectedDate = Charts.getSelectedDate();
         const startOfDay = new Date(selectedDate);
         startOfDay.setHours(0, 0, 0, 0);
         const endOfDay = new Date(selectedDate);
@@ -859,32 +841,21 @@ class UI {
             this.updatePageTitle(activeEntry.taskName);
             Timer.startTimer(activeEntry.startTime);
             this.stopActivityButton.disabled = false;
-            this.startRestButton.disabled = activeEntry.taskId === REST_ID;        } else {
+            this.startRestButton.disabled = activeEntry.taskId === REST_ID;
+        } else {
             this.currentTaskNameSpan.textContent = '-- 无活动 --';
-            this.currentTimerSpan.textContent = '00:00:00';
             this.updatePageTitle(); // 恢复默认标题
             Timer.stopTimer();
+            updateTimerDisplay();
             this.stopActivityButton.disabled = true;
             this.startRestButton.disabled = false;
         }
 
         Charts.updateGanttChart();
+        if (this.heatmapPanel.open) Charts.updateHeatmap();
 
         if (this.fullscreenMode.classList.contains('active')) {
             this.renderTaskChips();
-            this.updateFullscreenDisplay();
-        }
-    }
-
-    updateFullscreenDisplay() {
-        if (!this.fullscreenMode.classList.contains('active')) return;
-
-        const timeStr = this.currentTimerSpan.textContent || '00:00:00';
-        if (window.innerWidth <= 768) {
-            const [hours, minutes, seconds] = timeStr.split(':');
-            this.fullscreenTimer.innerHTML = `${hours}:<br>${minutes}:<br>${seconds}`;
-        } else {
-            this.fullscreenTimer.textContent = timeStr;
         }
     }
 
@@ -1015,13 +986,16 @@ class UI {
 
         body.classList.remove('fullscreen-entering', 'fullscreen-leaving');
         if (entering) {
+            this.focusBeforeFullscreen = document.activeElement;
             body.classList.add('fullscreen-active', 'fullscreen-entering');
             this.fullscreenMode.classList.remove('leaving');
             this.fullscreenMode.classList.add('active');
+            this.fullscreenMode.inert = false;
             this.fullscreenToggle.querySelector('m3e-icon').name = 'fullscreen_exit';
             this.fullscreenToggle.setAttribute('aria-label', '退出全屏专注模式');
+            this.fullscreenToggle.focus({ preventScroll: true });
+            this.appPage.inert = true;
             this.renderTaskChips();
-            this.updateFullscreenDisplay();
         } else {
             body.classList.add('fullscreen-leaving');
             this.fullscreenMode.classList.add('leaving');
@@ -1030,6 +1004,7 @@ class UI {
             if (this.fullscreenMode.contains(document.activeElement)) {
                 this.fullscreenToggle.focus({ preventScroll: true });
             }
+            this.fullscreenMode.inert = true;
         }
 
         const settle = () => {
@@ -1038,6 +1013,11 @@ class UI {
                 this.fullscreenMode.classList.remove('leaving');
                 this.fullscreenMode.classList.remove('active');
                 body.classList.remove('fullscreen-active');
+                this.appPage.inert = false;
+                if (this.focusBeforeFullscreen?.isConnected) {
+                    this.focusBeforeFullscreen.focus({ preventScroll: true });
+                }
+                this.focusBeforeFullscreen = null;
             }
             this.fullscreenTransitioning = false;
             this.fullscreenTransitionTimer = null;

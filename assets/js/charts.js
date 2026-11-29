@@ -1,6 +1,36 @@
 import appState from './core.js';
 import { REST_ID } from './constants.js';
 
+function formatLocalDate(date) {
+    const year = String(date.getFullYear()).padStart(4, '0');
+    const month = String(date.getMonth() + 1).padStart(2, '0');
+    const day = String(date.getDate()).padStart(2, '0');
+    return `${year}-${month}-${day}`;
+}
+
+function formatActivityDuration(start, end) {
+    const duration = Math.floor((end - start) / 60_000);
+    const hours = Math.floor(duration / 60);
+    const minutes = duration % 60;
+    return hours > 0 ? `${hours}小时${minutes}分钟` : `${minutes}分钟`;
+}
+
+function renderDataRows(id, rows) {
+    const fragment = document.createDocumentFragment();
+    for (const [label, ...values] of rows) {
+        const row = document.createElement('tr');
+        const header = document.createElement('th');
+        header.scope = 'row';
+        header.textContent = label;
+        row.append(header);
+        for (const value of values) {
+            row.insertCell().textContent = value;
+        }
+        fragment.append(row);
+    }
+    document.getElementById(id).replaceChildren(fragment);
+}
+
 class Charts {
     static ganttChart = null;
     static workloadHeatmap = null;
@@ -21,7 +51,7 @@ class Charts {
         this.datePicker = document.getElementById('ganttDatePicker');
         
         if (this.datePicker) {
-            this.datePicker.valueAsDate = new Date();
+            this.datePicker.value = formatLocalDate(new Date());
         }
         
         this.updateGanttChart();
@@ -62,13 +92,13 @@ class Charts {
         });
 
         // 监听日期选择
-        this.datePicker?.addEventListener('change', () => {
+        const updateSelectedDate = () => {
             this.updateGanttChart();
-            // 触发日期更改事件
             document.dispatchEvent(new CustomEvent('dateChange', {
-                detail: { date: this.datePicker.valueAsDate }
+                detail: { date: this.getSelectedDate() }
             }));
-        });
+        };
+        this.datePicker?.addEventListener('change', updateSelectedDate);
 
         // 设置热力图事件监听器
         if (this.workloadHeatmap) {
@@ -79,34 +109,31 @@ class Charts {
             // 添加新的事件监听器
             this.workloadHeatmap.on('mouseover', (params) => {
                 if (params.componentType === 'series') {
-                    const selectedDate = new Date(params.data[0]);
-                    if (!isNaN(selectedDate.getTime())) {
-                        this.datePicker.valueAsDate = selectedDate;
-                        this.updateGanttChart();
-                        // 触发日期更改事件
-                        document.dispatchEvent(new CustomEvent('dateChange', {
-                            detail: { date: selectedDate }
-                        }));
-                    }
+                    this.datePicker.value = params.data[0];
+                    updateSelectedDate();
                 }
             });
 
             this.workloadHeatmap.on('mouseout', () => {
-                const today = new Date();
-                this.datePicker.valueAsDate = today;
-                this.updateGanttChart();
-                // 触发日期更改事件
-                document.dispatchEvent(new CustomEvent('dateChange', {
-                    detail: { date: today }
-                }));
+                this.datePicker.value = formatLocalDate(new Date());
+                updateSelectedDate();
             });
         }
+    }
+
+    static getSelectedDate() {
+        const localDate = new Date();
+        const picked = this.datePicker?.valueAsDate;
+        if (picked) {
+            localDate.setFullYear(picked.getUTCFullYear(), picked.getUTCMonth(), picked.getUTCDate());
+        }
+        return localDate;
     }
 
     static updateGanttChart() {
         if (!this.ganttChart) return;
 
-        const selectedDate = this.datePicker?.valueAsDate || new Date();
+        const selectedDate = this.getSelectedDate();
         const startOfDay = new Date(selectedDate);
         startOfDay.setHours(0, 0, 0, 0);
         const endOfDay = new Date(selectedDate);
@@ -118,9 +145,16 @@ class Charts {
             const recordDate = new Date(record.timestamp);
             return recordDate >= startOfDay && recordDate <= endOfDay;
         });
+        const running = appState.getActiveEntry();
+        const activeEntry = running && new Date(running.startTime).toDateString() === selectedDate.toDateString()
+            ? running
+            : null;
 
         // 如果没有数据，显示空状态
-        if (dayTasks.length === 0) {
+        const emptyChart = dayTasks.length === 0 && !activeEntry;
+        document.getElementById('ganttSummary').classList.toggle('sr-only', emptyChart);
+        if (emptyChart) {
+            this.updateGanttSummary(selectedDate, 0);
             const option = {
                 graphic: [{
                     type: 'text',
@@ -162,15 +196,15 @@ class Charts {
         });
 
         // 如果当前有活动任务且是当天的，添加到任务列表中并更新结束时间
-        const activeEntry = appState.getActiveEntry();
-        if (activeEntry && new Date(activeEntry.startTime).toDateString() === selectedDate.toDateString()) {
+        if (activeEntry) {
             tasks.add(activeEntry.taskName);
             const now = new Date();
-            if (now > timeRange.end) {
+            if (!timeRange.end || now > timeRange.end) {
                 timeRange.end = now;
             }
-            if (new Date(activeEntry.startTime) < timeRange.start) {
-                timeRange.start = new Date(activeEntry.startTime);
+            const activeStart = new Date(activeEntry.startTime);
+            if (!timeRange.start || activeStart < timeRange.start) {
+                timeRange.start = activeStart;
             }
         }
 
@@ -203,9 +237,10 @@ class Charts {
         });
 
         // 添加当前活动的任务
-        if (activeEntry && new Date(activeEntry.startTime).toDateString() === selectedDate.toDateString()) {
+        if (activeEntry) {
             this.addSeriesItem(series, activeEntry, activeEntry.startTime, Date.now(), taskList);
         }
+        this.updateGanttSummary(selectedDate, series.length);
 
         // 动态计算甘特图高度
         const isMobile = window.innerWidth <= 768;
@@ -225,12 +260,7 @@ class Charts {
                 formatter: function (params) {
                     const startTime = new Date(params.value[1]).toLocaleTimeString();
                     const endTime = new Date(params.value[2]).toLocaleTimeString();
-                    const duration = Math.floor((params.value[2] - params.value[1]) / 1000 / 60);
-                    const hours = Math.floor(duration / 60);
-                    const minutes = duration % 60;
-                    const durationText = hours > 0 
-                        ? `${hours}小时${minutes}分钟`
-                        : `${minutes}分钟`;
+                    const durationText = formatActivityDuration(params.value[1], params.value[2]);
                     return `${params.value[3]}<br/>
                             开始：${startTime}<br/>
                             结束：${endTime}<br/>
@@ -348,6 +378,13 @@ class Charts {
         this.ganttChart.setOption(option, true);
     }
 
+    static updateGanttSummary(date, activityCount) {
+        const label = formatLocalDate(date);
+        document.getElementById('ganttSummary').textContent = activityCount
+            ? `${label} 共有 ${activityCount} 段活动记录。`
+            : `${label} 暂无活动记录。`;
+    }
+
     static addSeriesItem(series, task, startTime, endTime, taskList) {
         const taskIndex = taskList.indexOf(task.taskName);
         if (taskIndex !== -1) {
@@ -372,13 +409,14 @@ class Charts {
         if (!this.workloadHeatmap) return;
 
         const today = new Date();
-        const yearAgo = new Date();
+        today.setHours(12, 0, 0, 0);
+        const yearAgo = new Date(today);
         yearAgo.setFullYear(today.getFullYear() - 1);
 
         // 初始化日期数据
         const dateData = new Map();
         for (let d = new Date(yearAgo); d <= today; d.setDate(d.getDate() + 1)) {
-            dateData.set(d.toISOString().split('T')[0], 0);
+            dateData.set(formatLocalDate(d), 0);
         }
 
         // 计算每天的工作时长（分钟）
@@ -387,7 +425,7 @@ class Charts {
         let currentStarts = {};
 
         sortedHistory.forEach(entry => {
-            const date = new Date(entry.timestamp).toISOString().split('T')[0];
+            const date = formatLocalDate(new Date(entry.timestamp));
             
             if (entry.type === 'start' || entry.type === 'start_rest') {
                 currentStarts[entry.taskId] = entry.timestamp;
@@ -407,7 +445,7 @@ class Charts {
         const activeEntry = appState.getActiveEntry();
         if (activeEntry && activeEntry.taskId !== REST_ID) {
             const now = Date.now();
-            const date = new Date(now).toISOString().split('T')[0];
+            const date = formatLocalDate(new Date(now));
             const duration = (now - activeEntry.startTime) / (1000 * 60);
             if (dateData.has(date)) {
                 dateData.set(date, (dateData.get(date) || 0) + duration);
@@ -419,11 +457,14 @@ class Charts {
             return [date, Math.round(value)];
         });
 
-        const option = this.createHeatmapOption(heatmapData, yearAgo, today);
+        const dateRange = [formatLocalDate(yearAgo), formatLocalDate(today)];
+        document.getElementById('heatmapSummary').textContent = `${dateRange[0]} 至 ${dateRange[1]} 的每日工时，按分钟取整。`;
+        renderDataRows('heatmapDataRows', heatmapData);
+        const option = this.createHeatmapOption(heatmapData, dateRange);
         this.workloadHeatmap.setOption(option, true);
     }
 
-    static createHeatmapOption(heatmapData, yearAgo, today) {
+    static createHeatmapOption(heatmapData, dateRange) {
         // 计算布局参数
         const container = document.getElementById('workloadHeatmap');
         
@@ -469,11 +510,10 @@ class Charts {
                 position: 'top',
                 appendToBody: true, // 避免被容器裁剪
                 formatter: function (params) {
-                    const date = new Date(params.data[0]);
-                    const minutes = params.data[1];
+                    const [date, minutes] = params.data;
                     const hours = Math.floor(minutes / 60);
                     const remainingMinutes = minutes % 60;
-                    return `${date.toLocaleDateString()}<br/>工作时长: ${hours}小时${remainingMinutes}分钟`;
+                    return `${date}<br/>工作时长: ${hours}小时${remainingMinutes}分钟`;
                 }
             },
             visualMap: {
@@ -503,7 +543,7 @@ class Charts {
                 left: leftMargin,
                 right: leftMargin, // 确保左右边距相等
                 cellSize: [cellSize, cellSize],
-                range: [yearAgo.toISOString().split('T')[0], today.toISOString().split('T')[0]],
+                range: dateRange,
                 itemStyle: {
                     borderWidth: 1,
                     borderColor: getComputedStyle(document.documentElement).getPropertyValue('--md-sys-color-outline-variant').trim()

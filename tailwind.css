@@ -91,6 +91,37 @@
     @apply text-lg font-medium text-on-surface dark:text-on-surface-dark;
   }
 
+  .chart-data-scroll {
+    @apply mt-2 max-h-64 overflow-auto rounded-md-small border border-outline-variant;
+  }
+
+  .chart-data-scroll:focus-visible,
+  .heatmap-scroll-container:focus-visible {
+    outline: 2px solid var(--md-sys-color-primary);
+    outline-offset: -2px;
+  }
+
+  .chart-data-scroll table {
+    @apply w-full text-start;
+  }
+
+  .chart-data-scroll thead {
+    @apply sticky top-0 bg-surface;
+  }
+
+  .chart-data-scroll :is(th, td) {
+    @apply border-b border-outline-variant px-3 py-2;
+  }
+
+  .chart-data-scroll tbody th {
+    @apply font-normal;
+    overflow-wrap: anywhere;
+  }
+
+  .chart-data-scroll td {
+    @apply whitespace-nowrap;
+  }
+
   .task-list,
   #taskMetrics {
     scrollbar-width: thin;
@@ -149,7 +180,6 @@
   }
 
   .m3e-task-list-item .task-delete-button {
-    opacity: 0;
     color: var(--md-sys-color-on-surface-variant);
     --m3e-icon-button-hover-state-layer-color: var(--md-sys-color-on-surface);
     --m3e-icon-button-hover-state-layer-opacity: 12%;
@@ -163,21 +193,17 @@
       transform var(--mf-motion-duration-short, 200ms) var(--mf-motion-easing-standard, ease);
   }
 
-  .m3e-task-list-item:hover .task-delete-button,
-  .m3e-task-list-item:focus-within .task-delete-button {
-    opacity: 1;
+  @media (hover: hover) and (pointer: fine) {
+    .m3e-task-list-item:not(:hover, :focus-within) .task-delete-button {
+      opacity: 0;
+      pointer-events: none;
+    }
   }
 
   .m3e-task-list-item .task-delete-button:hover,
   .m3e-task-list-item .task-delete-button:focus-visible {
     color: var(--md-sys-color-error);
     transform: scale(1.03);
-  }
-
-  @media (max-width: 767px) {
-    .m3e-task-list-item .task-delete-button {
-      opacity: 1;
-    }
   }
 
   .metric-item-container {
@@ -305,6 +331,21 @@
       opacity var(--mf-motion-duration-short, 200ms) var(--mf-motion-easing-standard, ease),
       transform var(--mf-motion-duration-medium, 300ms) var(--mf-motion-easing-standard, ease),
       visibility 0s linear 0s;
+  }
+
+  .fullscreen-timer {
+    position: absolute;
+    display: flex;
+    inset-inline-start: clamp(1rem, 6vw, 3rem);
+    inset-block-end: clamp(5rem, 18dvh, 7.5rem);
+    font-size: clamp(2rem, min(1rem + 13vw, 1rem + 30dvh), 8rem);
+  }
+
+  @media (max-width: 48rem) and (min-height: 32rem) and (orientation: portrait) {
+    .fullscreen-timer {
+      flex-direction: column;
+      font-size: clamp(2rem, min(1rem + 24vw, 20dvh), 8rem);
+    }
   }
 
   .notification-status {
