@@ -73,6 +73,12 @@
                     </div>
                 </div>
             </div>
+            <div id="focusFeedback" class="mx-auto mt-4 flex w-fit flex-col items-center gap-1 text-on-surface-variant sm:absolute sm:bottom-6 sm:right-6 sm:mt-0" role="img" aria-label="专注参考，暂无估计">
+                <m3e-circular-progress-indicator class="focus-ring text-sm font-medium tabular-nums" variant="flat" max="100" aria-hidden="true">
+                    <span id="focusScore">—</span>
+                </m3e-circular-progress-indicator>
+                <span class="text-xs">专注参考</span>
+            </div>
         </div>
 
         <div class="main-grid grid grid-cols-1 md:grid-cols-2 gap-6">
@@ -162,6 +168,17 @@
                         <input type="number" id="timeoutMinutes" min="1" value="60" aria-label="超时分钟数">
                         <span slot="suffix-text">分钟</span>
                     </m3e-form-field>
+                    <p id="focusTimeoutHint" class="text-sm text-on-secondary-container" hidden></p>
+                </div>
+                <div class="setting-item">
+                    <div class="setting-item-header">
+                        <label for="focusReminderSwitch" class="setting-label flex items-center gap-2 text-base">
+                            <m3e-icon variant="rounded" name="tips_and_updates" aria-hidden="true"></m3e-icon>
+                            <span id="focusReminderLabel">智能提醒</span>
+                        </label>
+                        <m3e-switch id="focusReminderSwitch" aria-labelledby="focusReminderLabel" aria-describedby="focusReminderDescription" checked></m3e-switch>
+                    </div>
+                    <p id="focusReminderDescription" class="text-sm text-on-secondary-container">根据此设备上的计时记录，提醒你休息或确认当前活动。</p>
                 </div>
             </div>
         </div>

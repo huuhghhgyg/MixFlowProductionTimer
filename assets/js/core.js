@@ -1,5 +1,6 @@
 import Storage from './storage.js'; // 确保导入 Storage
 import { REST_ID, STORAGE_KEYS } from './constants.js'; // 导入 STORAGE_KEYS
+import { focusSessionKey, timerPolicy } from './focus-statistics.js';
 
 class AppState {
     constructor() {
@@ -17,6 +18,7 @@ class AppState {
         this.reloadScheduled = false;
         this.notificationListenersReady = false;
         this.pendingNotifications = [];
+        this.focusTimerPolicies = new Map();
         // loadData 现在是异步的，但构造函数不能是异步的。
         // 我们将启动加载过程，但依赖于一个单独的初始化函数来确保在使用 appState 之前数据已加载。
         // this.loadData(); // 不再在构造函数中直接调用
@@ -33,6 +35,8 @@ class AppState {
         const loadedTimerSettings = await Storage.getTimerSettings();
         // 合并加载的设置和默认设置，以防某些键丢失
         this.timerSettings = { ...this.timerSettings, ...loadedTimerSettings };
+        this.focusTimerPolicies = Storage.readFocusTimerPolicies();
+        this.validateFocusTimerPolicy();
         
         // 如果有活动的任务，设置提醒和超时
         if (this.activeEntry) {
@@ -98,7 +102,14 @@ class AppState {
             taskName,
             type: taskId === REST_ID ? 'start_rest' : 'start',
             timestamp: this.activeEntry.startTime
-        });        // 设置定时器
+        });
+        if (taskId !== REST_ID) {
+            const key = focusSessionKey(taskId, this.activeEntry.startTime);
+            const policy = timerPolicy(this.timerSettings);
+            this.focusTimerPolicies.set(key, policy);
+            Storage.writeFocusTimerPolicy(key, policy);
+        }
+        // 设置定时器
         this.setupTimers();
           // 先调用回调函数更新UI，让用户立即看到变化
         if (onStartedCallback && typeof onStartedCallback === 'function') {
@@ -168,11 +179,13 @@ class AppState {
     }
 
     async clearHistory() {
+        this.clearFocusTimerPolicies();
         this.history = [];
         await this.saveData();
     }
 
     async clearAllData() {
+        this.clearFocusTimerPolicies();
         this.tasks = [];
         this.history = [];
         this.activeEntry = null;
@@ -218,8 +231,34 @@ class AppState {
         return this.activeEntry;
     }
 
+    getFocusTimerPolicies() {
+        return this.focusTimerPolicies;
+    }
+
+    validateFocusTimerPolicy() {
+        if (!this.activeEntry) return;
+        const key = focusSessionKey(this.activeEntry.taskId, this.activeEntry.startTime);
+        const original = this.focusTimerPolicies.get(key);
+        if (!original) return;
+        const current = timerPolicy(this.timerSettings);
+        if (original.reminder === current.reminder && original.timeout === current.timeout) return;
+
+        // A run spanning two configurations has no single comparable timer policy.
+        this.focusTimerPolicies.delete(key);
+        Storage.writeFocusTimerPolicy(key, null);
+    }
+
+    clearFocusTimerPolicies() {
+        for (const event of this.history) {
+            if (event.type !== 'start') continue;
+            const key = focusSessionKey(event.taskId, event.timestamp);
+            if (this.focusTimerPolicies.delete(key)) Storage.writeFocusTimerPolicy(key, null);
+        }
+    }
+
     updateTimerSettings(settings) {
         this.timerSettings = { ...this.timerSettings, ...settings };
+        this.validateFocusTimerPolicy();
         this.saveData();
         
         // 如果有活动任务，重新设置定时器

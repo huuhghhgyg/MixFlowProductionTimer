@@ -13,7 +13,9 @@ export const STORAGE_KEYS = {
     ACTIVE_ENTRY: 'mfpt_active_entry',
     TIMER_SETTINGS: 'mfpt_timer_settings',
     DATA_FOLDER_HANDLE: 'mfpt_data_folder_handle',
-    THEME_SETTINGS: 'mfpt_theme_settings'
+    THEME_SETTINGS: 'mfpt_theme_settings',
+    FOCUS_REMINDERS: 'mfpt_focus_reminders',
+    FOCUS_TIMER_POLICY_PREFIX: 'mfpt_focus_timer_policy:'
 };
 
 // M3E uses each seed to generate the full light and dark palettes.

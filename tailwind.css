@@ -8,9 +8,26 @@
   initial-value: 8px;
 }
 
+@layer base {
+  body {
+    --m3e-snackbar-min-width: min(344px, 100vw - 32px);
+    --m3e-snackbar-max-width: min(672px, 100vw - 32px);
+  }
+
+  body.fullscreen-active {
+    --m3e-snackbar-margin: 5rem;
+  }
+}
+
 @layer components {
   .card {
     @apply bg-surface dark:bg-surface-dark rounded-md-large p-6 border border-outline dark:border-outline-dark relative overflow-hidden;
+  }
+
+  .focus-ring {
+    --m3e-circular-flat-progress-indicator-diameter: 42px;
+    --m3e-circular-progress-indicator-thickness: 3px;
+    --m3e-progress-indicator-track-color: var(--md-sys-color-surface-container-highest);
   }
 
   m3e-form-field {

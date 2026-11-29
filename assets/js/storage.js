@@ -1,5 +1,6 @@
 // 数据持久化相关功能
 import { STORAGE_KEYS } from './constants.js';
+import { HISTORY_WINDOW } from './focus-statistics.js';
 
 let pendingTaskWrite = Promise.resolve();
 
@@ -63,6 +64,37 @@ async function writeTasks(folder, tasks, fallbackToBrowser) {
 
 const Storage = {
     dataFolderHandle: null, // 用于存储文件夹句柄
+
+    readFocusTimerPolicies() {
+        const policies = new Map();
+        const prefix = STORAGE_KEYS.FOCUS_TIMER_POLICY_PREFIX;
+        const earliest = Date.now() - HISTORY_WINDOW;
+        try {
+            for (const key of Object.keys(localStorage)) {
+                if (!key.startsWith(prefix)) continue;
+                const session = key.slice(prefix.length);
+                if (Number.parseInt(session, 10) < earliest) {
+                    localStorage.removeItem(key);
+                    continue;
+                }
+                const policy = JSON.parse(localStorage.getItem(key));
+                if (Number.isFinite(policy?.reminder) && Number.isFinite(policy?.timeout)) policies.set(session, policy);
+            }
+        } catch (error) {
+            console.warn('无法读取本地计时设置记录', error);
+        }
+        return policies;
+    },
+
+    writeFocusTimerPolicy(session, policy) {
+        const key = STORAGE_KEYS.FOCUS_TIMER_POLICY_PREFIX + session;
+        try {
+            if (policy) localStorage.setItem(key, JSON.stringify(policy));
+            else localStorage.removeItem(key);
+        } catch (error) {
+            console.warn('无法保存本地计时设置记录', error);
+        }
+    },
 
     async setDataFolderHandle(handle) {
         await pendingTaskWrite;

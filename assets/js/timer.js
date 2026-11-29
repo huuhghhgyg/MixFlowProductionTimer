@@ -3,7 +3,7 @@ import { updateTimerDisplay } from './ui.js';
 class Timer {
     static timerInterval = null;
 
-    static startTimer(startTime) {
+    static startTimer(startTime, onTick) {
         if (Timer.timerInterval) {
             clearInterval(Timer.timerInterval);
         }
@@ -11,6 +11,7 @@ class Timer {
         updateTimerDisplay(startTime);
         Timer.timerInterval = setInterval(() => {
             updateTimerDisplay(startTime);
+            onTick?.();
         }, 1000);
 
         return Timer.timerInterval;

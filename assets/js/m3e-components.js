@@ -9,4 +9,5 @@ import '@m3e/web/icon-button';
 import '@m3e/web/list';
 import '@m3e/web/chips';
 import '@m3e/web/snackbar';
+import '@m3e/web/progress-indicator';
 import '@m3e/web/expansion-panel';

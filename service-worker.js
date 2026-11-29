@@ -1,4 +1,4 @@
-const CACHE_NAME = 'mfpt-cache-v2';
+const CACHE_NAME = 'mfpt-cache-v4';
 
 // 本地资源预缓存列表
 const ASSETS_TO_CACHE = [
@@ -10,6 +10,8 @@ const ASSETS_TO_CACHE = [
     'assets/css/theme-transitions.css',
     'assets/js/ui.js',
     'assets/js/core.js',
+    'assets/js/focus-model.js',
+    'assets/js/focus-statistics.js',
     'assets/js/storage.js',
     'assets/js/timer.js',
     'assets/js/charts.js',
