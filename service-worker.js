@@ -1,4 +1,4 @@
-const CACHE_NAME = 'mfpt-cache-v4';
+const CACHE_NAME = 'mfpt-cache-v5';
 
 // 本地资源预缓存列表
 const ASSETS_TO_CACHE = [
@@ -90,6 +90,19 @@ async function checkForUpdates() {
 
 self.addEventListener('message', (event) => {
     if (event.data?.type === 'CHECK_UPDATE') event.waitUntil(checkForUpdates());
+});
+
+self.addEventListener('notificationclick', (event) => {
+    event.notification.close();
+    event.waitUntil((async () => {
+        const { scope } = self.registration;
+        const windows = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
+        const appWindows = windows.filter(client => client.url.startsWith(scope));
+        const source = appWindows.find(client => client.url === event.notification.data?.url);
+        const app = source ?? appWindows[0];
+        if (app) await app.focus();
+        else await self.clients.openWindow(scope);
+    })());
 });
 
 async function fetchLocalAppAsset(request) {

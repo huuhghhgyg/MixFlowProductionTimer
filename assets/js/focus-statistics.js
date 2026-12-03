@@ -1,3 +1,5 @@
+import { REST_ID } from './constants.js';
+
 export const MINUTE = 60_000;
 export const DAY = 1440 * MINUTE;
 export const HISTORY_WINDOW = 180 * DAY;
@@ -101,4 +103,57 @@ export function timerPolicy(settings = {}) {
 
 export function focusSessionKey(taskId, start) {
     return `${start}:${taskId}`;
+}
+
+export function summarizeTaskDay(history, active, dayStart, dayEnd, now = Date.now()) {
+    const tasks = new Map();
+    const starts = new Map();
+    let restTime = 0;
+    let scoredTime = 0;
+    let weightedScore = 0;
+
+    const addInterval = (taskId, taskName, start, end, score) => {
+        if (!Number.isFinite(start) || !Number.isFinite(end)) return;
+        const time = Math.min(end, dayEnd) - Math.max(start, dayStart);
+        if (time <= 0) return;
+        if (taskId === REST_ID) {
+            restTime += time;
+            return;
+        }
+
+        let task = tasks.get(taskId);
+        if (!task) {
+            task = { id: taskId, name: taskName, time: 0, scoredTime: 0, weightedScore: 0 };
+            tasks.set(taskId, task);
+        }
+        task.time += time;
+        if (Number.isFinite(score) && score >= 0 && score <= 100) {
+            task.scoredTime += time;
+            task.weightedScore += score * time;
+            scoredTime += time;
+            weightedScore += score * time;
+        }
+    };
+
+    const ordered = history.filter(entry => entry?.taskId && Number.isFinite(entry.timestamp))
+        .sort((a, b) => a.timestamp - b.timestamp);
+    for (const entry of ordered) {
+        const { taskId, taskName, type, timestamp, startTime, duration, focusScore } = entry;
+        if (type === 'start' || type === 'start_rest') {
+            starts.set(taskId, timestamp);
+        } else if (type === 'stop' || type === 'stop_rest') {
+            const start = startTime ?? starts.get(taskId) ?? timestamp - duration;
+            addInterval(taskId, taskName, start, timestamp, focusScore);
+            starts.delete(taskId);
+        }
+    }
+    if (active) addInterval(active.taskId, active.taskName, active.startTime, now);
+
+    return {
+        tasks: Array.from(tasks.values(), ({ id, name, time, scoredTime, weightedScore }) => ({
+            id, name, time, focusScore: scoredTime ? weightedScore / scoredTime : null
+        })),
+        restTime,
+        focusScore: scoredTime ? weightedScore / scoredTime : null
+    };
 }

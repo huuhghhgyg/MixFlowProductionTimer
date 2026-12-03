@@ -108,44 +108,25 @@
     @apply text-lg font-medium text-on-surface dark:text-on-surface-dark;
   }
 
-  .chart-data-scroll {
-    @apply mt-2 max-h-64 overflow-auto rounded-md-small border border-outline-variant;
-  }
-
-  .chart-data-scroll:focus-visible,
   .heatmap-scroll-container:focus-visible {
     outline: 2px solid var(--md-sys-color-primary);
     outline-offset: -2px;
   }
 
-  .chart-data-scroll table {
-    @apply w-full text-start;
-  }
-
-  .chart-data-scroll thead {
-    @apply sticky top-0 bg-surface;
-  }
-
-  .chart-data-scroll :is(th, td) {
-    @apply border-b border-outline-variant px-3 py-2;
-  }
-
-  .chart-data-scroll tbody th {
-    @apply font-normal;
-    overflow-wrap: anywhere;
-  }
-
-  .chart-data-scroll td {
-    @apply whitespace-nowrap;
-  }
-
-  .task-list,
+  .metrics-section > .section-header,
   #taskMetrics {
     scrollbar-width: thin;
+    scrollbar-gutter: stable;
+  }
+
+  .metrics-section > .section-header {
+    /* Match the list's end padding and the score row's inner padding. */
+    @apply overflow-hidden pe-6;
   }
 
   .task-list {
     @apply overflow-x-hidden overflow-y-auto p-1.5;
+    scrollbar-width: thin;
     scroll-padding-block: 0.375rem;
   }
 

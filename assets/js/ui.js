@@ -2,24 +2,14 @@ import Timer from './timer.js';
 import Charts from './charts.js';
 import appState, { initializeAppState } from './core.js';
 import { COLOR_THEMES, MFPT_EVENTS, REST_ID, STORAGE_KEYS } from './constants.js';
-import FocusModel from './focus-model.js';
+import { summarizeTaskDay } from './focus-statistics.js';
+import Storage from './storage.js';
 import themeManager from './theme-manager.js';
+
+const scoreFormat = new Intl.NumberFormat('zh-CN', { maximumFractionDigits: 1 });
 
 function findClosestInComposedPath(event, selector) {
     return event.composedPath().find((node) => node instanceof Element && node.matches(selector)) || null;
-}
-
-function loadFocusReminderSettings() {
-    try {
-        const saved = JSON.parse(localStorage.getItem(STORAGE_KEYS.FOCUS_REMINDERS));
-        const last = saved?.last;
-        return {
-            enabled: saved?.enabled !== false,
-            last: Number.isFinite(last?.at) && Array.isArray(last?.shown) ? last : null
-        };
-    } catch {
-        return { enabled: true, last: null };
-    }
 }
 
 export function updateTimerDisplay(startTime) {
@@ -77,11 +67,6 @@ class UI {
                 });
         }
 
-        // 检查并请求通知权限
-        if ('Notification' in window && Notification.permission !== 'granted') {
-            Notification.requestPermission();
-        }
-
         return ui;
     }
 
@@ -100,6 +85,7 @@ class UI {
         this.historyHasMore = true;
         this.historyLoading = false;
         this.taskMetricsDiv = document.querySelector('#taskMetrics');
+        this.dailyFocusScore = document.querySelector('#dailyFocusScore');
         this.clearHistoryButton = document.querySelector('#clearHistoryButton');
         this.clearDataButton = document.querySelector('#clearDataButton');
         this.heatmapPanel = document.querySelector('#heatmapPanel');
@@ -115,11 +101,11 @@ class UI {
         this.focusRing = document.querySelector('#focusFeedback m3e-circular-progress-indicator');
         this.focusScore = document.querySelector('#focusScore');
         this.focusTimeoutHint = document.querySelector('#focusTimeoutHint');
-        this.focusModel = new FocusModel();
-        this.focusReminderSettings = loadFocusReminderSettings();
+        this.focusReminderSettings = Storage.readFocusReminderSettings();
         this.focusReminderSwitch.checked = this.focusReminderSettings.enabled;
         this.nextFocusUpdate = 0;
         this.lastFixedReminder = 0;
+        this.focusNotificationInFlight = false;
 
         // Fullscreen elements
         this.appPage = document.querySelector('#appPage');
@@ -132,6 +118,7 @@ class UI {
         this.fullscreenChipUpdatePending = false;
         this.fullscreenChipAnimations = new WeakMap();
         this.notificationStatus = document.querySelector('#notificationStatus');
+        this.enableNotificationsButton = document.querySelector('#enableNotificationsButton');
         // Data storage elements
         this.selectDataFolderButton = document.querySelector('#selectDataFolderButton');
         this.clearSelectedFolderButton = document.querySelector('#clearSelectedFolderButton');
@@ -240,9 +227,14 @@ class UI {
         document.addEventListener('visibilitychange', () => {
             if (document.visibilityState === 'visible') {
                 this.updateUI();
+            } else {
+                this.updateFocusFeedback();
             }
         });
-        window.addEventListener('focus', () => this.updateFocusFeedback());
+        window.addEventListener('focus', () => {
+            this.updateNotificationStatus();
+            this.updateFocusFeedback();
+        });
 
         window.addEventListener('resize', () => {
             this.updateUI();
@@ -265,6 +257,20 @@ class UI {
         this.historyLogDiv?.addEventListener('scroll', () => this.handleHistoryScroll());
 
         // Timer settings
+        this.enableNotificationsButton.addEventListener('click', async () => {
+            const button = this.enableNotificationsButton;
+            button.disabled = true;
+            try {
+                await Notification.requestPermission();
+            } catch (error) {
+                console.warn('无法请求通知权限', error);
+                this.showSnackbar('无法请求通知权限，请检查浏览器设置。');
+            } finally {
+                button.disabled = false;
+                this.updateNotificationStatus();
+            }
+        });
+
         this.reminderMinutesInput.addEventListener('change', () => {
             const value = parseInt(this.reminderMinutesInput.value);
             if (value > 0) {
@@ -312,7 +318,7 @@ class UI {
 
         window.addEventListener('storage', (event) => {
             if (event.key !== STORAGE_KEYS.FOCUS_REMINDERS) return;
-            this.focusReminderSettings = loadFocusReminderSettings();
+            this.focusReminderSettings = Storage.readFocusReminderSettings();
             this.focusReminderSwitch.checked = this.focusReminderSettings.enabled;
         });
 
@@ -458,34 +464,33 @@ class UI {
     }
 
     updateNotificationStatus() {
-        if (!('Notification' in window)) {
+        const permission = globalThis.Notification?.permission;
+        this.enableNotificationsButton.hidden = permission !== 'default';
+        if (!permission) {
             this.showNotificationStatus('warning', 'error', '你的浏览器不支持通知功能');
             return;
         }
 
-        switch (Notification.permission) {
+        switch (permission) {
             case 'granted':
                 this.showNotificationStatus('success', 'notifications_active', '通知功能已启用');
                 break;
             case 'denied':
                 this.showNotificationStatus('warning', 'notifications_off',
-                    '通知权限已被禁用。要重新启用通知，请点击地址栏左侧的图标，然后允许通知权限。');
+                    '通知权限已关闭。可在站点或系统设置中重新允许通知。');
                 break;
             case 'default':
                 this.showNotificationStatus('info', 'notifications',
-                    '尚未授予通知权限。点击"允许"以启用任务提醒功能。');
-                // 尝试请求权限
-                Notification.requestPermission().then(() => {
-                    this.updateNotificationStatus();
-                });
+                    '允许系统通知后，后台也能收到任务提醒。');
                 break;
         }
     }
 
     showNotificationStatus(type, icon, message) {
+        if (this.notificationStatus.querySelector('.status-text')?.textContent === message) return;
         this.notificationStatus.className = `notification-status ${type}`;
         this.notificationStatus.innerHTML = `
-            <span class="material-symbols-rounded">${icon}</span>
+            <span class="material-symbols-rounded" aria-hidden="true">${icon}</span>
             <span class="status-text">${message}</span>
         `;
     }
@@ -773,56 +778,18 @@ class UI {
 
     calculateAndRenderMetrics() {
         this.taskMetricsDiv.innerHTML = '';
-        const selectedDate = Charts.getSelectedDate();
-        const startOfDay = new Date(selectedDate);
+        const startOfDay = Charts.getSelectedDate();
         startOfDay.setHours(0, 0, 0, 0);
-        const endOfDay = new Date(selectedDate);
-        endOfDay.setHours(23, 59, 59, 999);
+        const endOfDay = new Date(startOfDay);
+        endOfDay.setDate(endOfDay.getDate() + 1);
+        const { tasks, restTime, focusScore } = summarizeTaskDay(
+            appState.getHistory(), appState.getActiveEntry(), +startOfDay, +endOfDay
+        );
+        this.dailyFocusScore.textContent = focusScore === null
+            ? '平均专注分 —'
+            : `平均专注分 ${scoreFormat.format(focusScore)}`;
 
-        const history = appState.getHistory();
-        const dayHistory = history.filter(record => {
-            const recordDate = new Date(record.timestamp);
-            return recordDate >= startOfDay && recordDate <= endOfDay;
-        });
-
-        const taskTimes = {};
-        let totalRestMs = 0;
-        const sortedHistory = [...dayHistory].sort((a, b) => a.timestamp - b.timestamp);
-        let currentStarts = {};
-
-        sortedHistory.forEach(entry => {
-            if (entry.type === 'start' || entry.type === 'start_rest') {
-                currentStarts[entry.taskId] = entry.timestamp;
-            } else if (entry.type === 'stop' || entry.type === 'stop_rest') {
-                const startTime = currentStarts[entry.taskId];
-                if (startTime) {
-                    const duration = entry.timestamp - startTime;
-                    if (entry.taskId === REST_ID) {
-                        totalRestMs += duration;
-                    } else {
-                        taskTimes[entry.taskId] = (taskTimes[entry.taskId] || 0) + duration;
-                    }
-                    delete currentStarts[entry.taskId];
-                }
-            }
-        });
-
-        const activeEntry = appState.getActiveEntry();
-        if (activeEntry &&
-            new Date(activeEntry.startTime) >= startOfDay &&
-            new Date(activeEntry.startTime) <= endOfDay) {
-            const durationSoFar = Date.now() - activeEntry.startTime;
-            if (activeEntry.taskId === REST_ID) {
-                totalRestMs += durationSoFar;
-            } else {
-                taskTimes[activeEntry.taskId] = (taskTimes[activeEntry.taskId] || 0) + durationSoFar;
-            }
-        }
-
-        const hasTaskData = Object.values(taskTimes).some(time => time > 0);
-        const hasRestData = totalRestMs > 0;
-
-        if (!hasTaskData && !hasRestData) {
+        if (!tasks.length && !restTime) {
             const noDataDiv = document.createElement('div');
             noDataDiv.textContent = '当前日期没有任务记录';
             noDataDiv.className = 'text-center text-on-surface-variant dark:text-on-surface-variant-dark py-4';
@@ -830,53 +797,33 @@ class UI {
             return;
         }
 
-        const totalTimeMs = totalRestMs + Object.values(taskTimes).reduce((sum, time) => sum + time, 0);
+        const totalTime = restTime + tasks.reduce((sum, task) => sum + task.time, 0);
+        const taskNames = new Map(appState.getTasks().map(task => [task.id, task.name]));
+        const rows = [{ name: '总休息时间', time: restTime }, ...tasks.sort((a, b) => b.time - a.time)];
+        for (const { id, name, time, focusScore } of rows) {
+            const row = document.createElement('div');
+            row.className = 'metric-item-container';
 
-        if (hasRestData || hasTaskData) {
-            const restPercent = totalTimeMs > 0 ? (totalRestMs / totalTimeMs * 100) : 0;
-            const restItemContainer = document.createElement('div');
-            restItemContainer.className = 'metric-item-container';
+            const bar = document.createElement('div');
+            bar.className = 'metric-item-progress-bar';
+            bar.style.width = `${time / totalTime * 100}%`;
 
-            const restProgressBar = document.createElement('div');
-            restProgressBar.className = 'metric-item-progress-bar';
-            restProgressBar.style.width = `${restPercent}%`;
+            const content = document.createElement('div');
+            content.className = 'metric-item-content flex items-center justify-between gap-3';
+            const label = document.createElement('span');
+            label.className = 'min-w-0 break-words';
+            label.textContent = `${taskNames.get(id) ?? name ?? '未命名任务'}: ${Timer.formatDuration(time)}`;
+            content.append(label);
 
-            const restContent = document.createElement('div');
-            restContent.className = 'metric-item-content';
-            restContent.textContent = `总休息时间: ${Timer.formatDuration(totalRestMs)}`;
-
-            restItemContainer.appendChild(restProgressBar);
-            restItemContainer.appendChild(restContent);
-            this.taskMetricsDiv.appendChild(restItemContainer);
+            if (id) {
+                const score = document.createElement('span');
+                score.className = 'task-metric-score shrink-0 tabular-nums';
+                score.textContent = focusScore === null ? '暂无评分' : `专注 ${scoreFormat.format(focusScore)} 分`;
+                content.append(score);
+            }
+            row.append(bar, content);
+            this.taskMetricsDiv.append(row);
         }
-
-        const tasks = appState.getTasks();
-        const taskTimeArray = tasks
-            .map(task => ({
-                id: task.id,
-                name: task.name,
-                time: taskTimes[task.id] || 0,
-                percent: totalTimeMs > 0 ? ((taskTimes[task.id] || 0) / totalTimeMs * 100) : 0
-            }))
-            .filter(taskTime => taskTime.time > 0)
-            .sort((a, b) => b.time - a.time);
-
-        taskTimeArray.forEach(taskTime => {
-            const taskItemContainer = document.createElement('div');
-            taskItemContainer.className = 'metric-item-container';
-
-            const taskProgressBar = document.createElement('div');
-            taskProgressBar.className = 'metric-item-progress-bar';
-            taskProgressBar.style.width = `${taskTime.percent}%`;
-
-            const taskContent = document.createElement('div');
-            taskContent.className = 'metric-item-content';
-            taskContent.textContent = `${taskTime.name}: ${Timer.formatDuration(taskTime.time)}`;
-
-            taskItemContainer.appendChild(taskProgressBar);
-            taskItemContainer.appendChild(taskContent);
-            this.taskMetricsDiv.appendChild(taskItemContainer);
-        });
     }
 
     updateCurrentActivityDisplay() {
@@ -908,52 +855,55 @@ class UI {
         }
     }
 
-    updateFocusFeedback() {
+    async updateFocusFeedback() {
         const now = Date.now();
         this.nextFocusUpdate = now + 30_000;
-        if (document.hidden) return;
 
         const active = appState.getActiveEntry();
+        const foreground = !document.hidden && document.hasFocus();
+        const canNotify = globalThis.Notification?.permission === 'granted';
+        if (document.hidden && (!active || !this.focusReminderSettings.enabled || !canNotify)) return;
+
         const sessionKey = active && JSON.stringify([active.taskId, active.startTime]);
         const last = this.focusReminderSettings.last;
         const current = last?.sessionKey === sessionKey ? last : null;
         const settings = appState.getTimerSettings();
-        const { score, timeoutMinutes, suggestion } = this.focusModel.assess(
-            appState.getHistory(), appState.getTasks(), active, now, current?.confirmed,
-            { settings, policies: appState.getFocusTimerPolicies() }
-        );
+        const { score, timeoutMinutes, suggestion } = appState.assessFocus(now, last);
 
-        const scoreText = String(score ?? '—');
-        if (this.focusScore.textContent !== scoreText) {
-            this.focusRing.value = score ?? 0;
-            this.focusScore.textContent = scoreText;
-            this.focusFeedback.setAttribute('aria-label', score === null ? '专注参考，暂无估计' : `专注参考，${score} 分，满分 100`);
+        if (!document.hidden) {
+            const scoreText = String(score ?? '—');
+            if (this.focusScore.textContent !== scoreText) {
+                this.focusRing.value = score ?? 0;
+                this.focusScore.textContent = scoreText;
+                this.focusFeedback.setAttribute('aria-label', score === null ? '专注参考，暂无估计' : `专注参考，${score} 分，满分 100`);
+            }
+
+            this.focusTimeoutHint.hidden = timeoutMinutes === null;
+            if (timeoutMinutes !== null) {
+                const scope = active && active.taskId !== REST_ID ? '当前任务' : '近期任务';
+                const hint = `${scope}的超时时间建议约 ${timeoutMinutes} 分钟。`;
+                if (this.focusTimeoutHint.textContent !== hint) this.focusTimeoutHint.textContent = hint;
+            }
         }
 
-        this.focusTimeoutHint.hidden = timeoutMinutes === null;
-        if (timeoutMinutes !== null) {
-            const scope = active && active.taskId !== REST_ID ? '当前任务' : '近期任务';
-            const hint = `${scope}的超时时间建议约 ${timeoutMinutes} 分钟。`;
-            if (this.focusTimeoutHint.textContent !== hint) this.focusTimeoutHint.textContent = hint;
-        }
-
-        if (!suggestion || !this.focusReminderSettings.enabled || !globalThis.M3eSnackbar?.open ||
-            !document.hasFocus() || document.querySelector('#confirmationDialog').open) return;
+        if (!suggestion || !this.focusReminderSettings.enabled || this.focusNotificationInFlight) return;
+        if (foreground) {
+            if (!globalThis.M3eSnackbar?.open || document.querySelector('#confirmationDialog').open) return;
+        } else if (!canNotify) return;
 
         const isCheck = suggestion.reason === 'check';
         const kind = isCheck ? 'check' : 'break';
-        if (current?.shown?.includes(kind) || (last && now - last.at < 20 * 60_000) ||
-            now - this.lastFixedReminder < 3 * 60_000) return;
+        const resumeSnackbar = foreground && current?.pendingKind === kind;
+        if (!resumeSnackbar && (
+            current?.shown?.includes(kind) || (last && now - last.at < 20 * 60_000) ||
+            now - this.lastFixedReminder < 3 * 60_000
+        )) return;
 
         const elapsed = (now - active.startTime) / 60_000;
-        if (active.taskId !== REST_ID && (
+        if (!resumeSnackbar && active.taskId !== REST_ID && (
             (settings.timeoutEnabled && settings.timeoutMinutes - elapsed <= 3) ||
             (settings.reminderEnabled && Math.abs(settings.reminderMinutes - elapsed) <= 3)
         )) return;
-
-        const reminder = { sessionKey, at: now, shown: [...(current?.shown ?? []), kind], confirmed: current?.confirmed === true };
-        this.focusReminderSettings.last = reminder;
-        this.saveFocusReminderSettings();
 
         let message;
         if (isCheck) {
@@ -965,6 +915,28 @@ class UI {
             const reason = suggestion.reason === 'switching' ? '刚才切换任务比较频繁' : '这一轮已经持续了一段时间';
             message = `${reason}，可以休息 ${min}–${max} 分钟。`;
         }
+
+        const reminder = resumeSnackbar
+            ? { ...current, pendingKind: null }
+            : { sessionKey, at: now, shown: [...(current?.shown ?? []), kind], confirmed: current?.confirmed === true };
+        if (!foreground) {
+            this.focusNotificationInFlight = true;
+            let sent;
+            try {
+                sent = await appState.showSystemNotification('智能提醒', message, 'mfpt-focus-reminder');
+            } finally {
+                this.focusNotificationInFlight = false;
+            }
+            if (sent && appState.getActiveEntry() === active && this.focusReminderSettings.last === last) {
+                this.focusReminderSettings.last = { ...reminder, pendingKind: kind };
+                this.saveFocusReminderSettings();
+            }
+            if (!document.hidden && document.hasFocus()) this.updateFocusFeedback();
+            return;
+        }
+
+        this.focusReminderSettings.last = reminder;
+        this.saveFocusReminderSettings();
         this.showSnackbar(message, {
             action: isCheck ? '继续计时' : '开始休息',
             dismissible: true,

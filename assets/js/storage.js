@@ -65,6 +65,19 @@ async function writeTasks(folder, tasks, fallbackToBrowser) {
 const Storage = {
     dataFolderHandle: null, // 用于存储文件夹句柄
 
+    readFocusReminderSettings() {
+        try {
+            const saved = JSON.parse(localStorage.getItem(STORAGE_KEYS.FOCUS_REMINDERS));
+            const last = saved?.last;
+            return {
+                enabled: saved?.enabled !== false,
+                last: Number.isFinite(last?.at) && Array.isArray(last?.shown) ? last : null
+            };
+        } catch {
+            return { enabled: true, last: null };
+        }
+    },
+
     readFocusTimerPolicies() {
         const policies = new Map();
         const prefix = STORAGE_KEYS.FOCUS_TIMER_POLICY_PREFIX;

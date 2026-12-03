@@ -1,5 +1,6 @@
 import Storage from './storage.js'; // 确保导入 Storage
 import { REST_ID, STORAGE_KEYS } from './constants.js'; // 导入 STORAGE_KEYS
+import FocusModel from './focus-model.js';
 import { focusSessionKey, timerPolicy } from './focus-statistics.js';
 
 class AppState {
@@ -18,6 +19,7 @@ class AppState {
         this.reloadScheduled = false;
         this.notificationListenersReady = false;
         this.pendingNotifications = [];
+        this.focusModel = new FocusModel();
         this.focusTimerPolicies = new Map();
         // loadData 现在是异步的，但构造函数不能是异步的。
         // 我们将启动加载过程，但依赖于一个单独的初始化函数来确保在使用 appState 之前数据已加载。
@@ -142,13 +144,7 @@ class AppState {
         const duration = endTime - this.activeEntry.startTime;
 
         if (normalStop) {
-            this.history.push({
-                taskId: this.activeEntry.taskId,
-                taskName: this.activeEntry.taskName,
-                type: this.activeEntry.taskId === REST_ID ? 'stop_rest' : 'stop',
-                timestamp: endTime,
-                duration: duration
-            });
+            this.recordActivityStop(endTime, duration);
         }        const stoppedTaskName = this.activeEntry.taskName;
         this.activeEntry = null;
         this.clearTimers();
@@ -231,8 +227,31 @@ class AppState {
         return this.activeEntry;
     }
 
-    getFocusTimerPolicies() {
-        return this.focusTimerPolicies;
+    assessFocus(now, lastReminder = Storage.readFocusReminderSettings().last) {
+        const active = this.activeEntry;
+        const sessionKey = active && JSON.stringify([active.taskId, active.startTime]);
+        const confirmed = lastReminder?.sessionKey === sessionKey && lastReminder?.confirmed === true;
+        return this.focusModel.assess(this.history, this.tasks, active, now, confirmed, {
+            settings: this.timerSettings, policies: this.focusTimerPolicies
+        });
+    }
+
+    recordActivityStop(endTime, duration) {
+        const { taskId, taskName, startTime } = this.activeEntry;
+        const rest = taskId === REST_ID;
+        const entry = { taskId, taskName, startTime, type: rest ? 'stop_rest' : 'stop', timestamp: endTime };
+        if (duration !== undefined) entry.duration = duration;
+
+        if (!rest && endTime > startTime) {
+            try {
+                // Assess against the history that preceded this stop.
+                const { score } = this.assessFocus(endTime);
+                if (Number.isFinite(score)) entry.focusScore = score;
+            } catch (error) {
+                console.warn('无法记录任务专注分', error);
+            }
+        }
+        this.history.push(entry);
     }
 
     validateFocusTimerPolicy() {
@@ -291,12 +310,7 @@ class AppState {
             const stopTime = startTime + (this.timerSettings.timeoutMinutes * 60 * 1000);
             
             // 记录停止事件，使用超时时间点而不是当前时间
-            this.history.push({
-                taskId: this.activeEntry.taskId,
-                taskName: this.activeEntry.taskName,
-                type: 'stop',
-                timestamp: stopTime
-            });
+            this.recordActivityStop(stopTime);
 
             const stoppedTaskId = this.activeEntry.taskId;
             const stoppedTaskName = this.activeEntry.taskName;
@@ -397,12 +411,7 @@ class AppState {
             const stopTime = this.activeEntry.startTime + (this.timerSettings.timeoutMinutes * 60 * 1000);
             
             // 记录停止事件，使用超时时间点而不是当前时间
-            this.history.push({
-                taskId: this.activeEntry.taskId,
-                taskName: this.activeEntry.taskName,
-                type: 'stop',
-                timestamp: stopTime
-            });
+            this.recordActivityStop(stopTime);
 
             const stoppedTaskId = this.activeEntry.taskId;
             const stoppedTaskName = this.activeEntry.taskName;
@@ -465,47 +474,41 @@ class AppState {
             this.pendingNotifications.push(notificationDetail);
         }
         
-        // 尝试发送系统通知
-        if ('Notification' in window) {
-            if (Notification.permission === 'granted') {
-                try {
-                    // 修复图标路径问题，使用绝对路径或相对于站点根目录的路径
-                    const iconUrl = new URL('assets/icons/android-chrome-192x192.png', window.location.origin).href;
-                    
-                    // 创建系统通知
-                    const notification = new Notification(title, { 
-                        body: message,
-                        icon: iconUrl,
-                        tag: 'mfpt-notification', // 添加tag以避免重复通知
-                        requireInteraction: true, // 保持通知直到用户交互
-                        silent: false // 确保有声音
-                    });
-                    
-                    // 添加通知事件处理
-                    notification.onclick = () => {
-                        // 聚焦当前窗口
-                        window.focus();
-                        notification.close();
-                    };
-                    
-                    console.log("系统通知已发送");
-                } catch (error) {
-                    console.error("发送系统通知失败:", error);
-                }
-            } else if (Notification.permission !== 'denied') {
-                // 如果权限不是已拒绝，而是默认状态，尝试请求权限
-                console.log("尝试请求通知权限");
-                Notification.requestPermission().then(permission => {
-                    if (permission === 'granted') {
-                        // 权限获取后，重新尝试发送通知
-                        this.showNotification(title, message);
-                    }
-                });
-            } else {
-                console.log(`通知权限已被拒绝: ${Notification.permission}`);
+        this.showSystemNotification(title, message);
+    }
+
+    async showSystemNotification(title, message, tag = 'mfpt-notification') {
+        if (globalThis.Notification?.permission !== 'granted') return false;
+
+        const options = {
+            body: message,
+            icon: new URL('../icons/android-chrome-192x192.png', import.meta.url).href,
+            tag,
+            data: { url: window.location.href },
+            requireInteraction: true,
+            silent: false
+        };
+
+        try {
+            const registration = await navigator.serviceWorker?.getRegistration();
+            if (registration?.active && registration.showNotification) {
+                await registration.showNotification(title, options);
+                return true;
             }
-        } else {
-            console.log("该浏览器不支持系统通知");
+        } catch (error) {
+            console.warn('Service Worker 发送系统通知失败', error);
+        }
+
+        try {
+            const notification = new Notification(title, options);
+            notification.onclick = () => {
+                window.focus();
+                notification.close();
+            };
+            return true;
+        } catch (error) {
+            console.warn('发送系统通知失败', error);
+            return false;
         }
     }
 

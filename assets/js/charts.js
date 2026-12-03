@@ -15,22 +15,6 @@ function formatActivityDuration(start, end) {
     return hours > 0 ? `${hours}小时${minutes}分钟` : `${minutes}分钟`;
 }
 
-function renderDataRows(id, rows) {
-    const fragment = document.createDocumentFragment();
-    for (const [label, ...values] of rows) {
-        const row = document.createElement('tr');
-        const header = document.createElement('th');
-        header.scope = 'row';
-        header.textContent = label;
-        row.append(header);
-        for (const value of values) {
-            row.insertCell().textContent = value;
-        }
-        fragment.append(row);
-    }
-    document.getElementById(id).replaceChildren(fragment);
-}
-
 class Charts {
     static ganttChart = null;
     static workloadHeatmap = null;
@@ -459,7 +443,6 @@ class Charts {
 
         const dateRange = [formatLocalDate(yearAgo), formatLocalDate(today)];
         document.getElementById('heatmapSummary').textContent = `${dateRange[0]} 至 ${dateRange[1]} 的每日工时，按分钟取整。`;
-        renderDataRows('heatmapDataRows', heatmapData);
         const option = this.createHeatmapOption(heatmapData, dateRange);
         this.workloadHeatmap.setOption(option, true);
     }
