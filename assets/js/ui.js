@@ -565,9 +565,20 @@ class UI {
         });
     }
 
-    stopCurrentActivity() {
+    async stopCurrentActivity() {
         const activeEntry = appState.getActiveEntry();
-        if (!activeEntry) return;
+        if (!activeEntry) {
+            try {
+                const extension = appState.extendLastTask();
+                this.updateUI();
+                if (await extension) this.showSnackbar('已将上一个任务延长至当前时刻。');
+            } catch (error) {
+                console.error('无法保存延长后的任务记录', error);
+                this.updateUI();
+                this.showSnackbar('无法保存延长后的任务记录，请重试。');
+            }
+            return;
+        }
 
         appState.stopTask(activeEntry.taskId);
         this.renderTasks(); // 添加这行来重新渲染任务列表，清除选中状态
@@ -782,6 +793,7 @@ class UI {
         startOfDay.setHours(0, 0, 0, 0);
         const endOfDay = new Date(startOfDay);
         endOfDay.setDate(endOfDay.getDate() + 1);
+        endOfDay.setHours(0, 0, 0, 0);
         const { tasks, restTime, focusScore } = summarizeTaskDay(
             appState.getHistory(), appState.getActiveEntry(), +startOfDay, +endOfDay
         );
@@ -828,6 +840,10 @@ class UI {
 
     updateCurrentActivityDisplay() {
         const activeEntry = appState.getActiveEntry();
+        const extension = appState.getExtendableStop();
+        this.stopActivityButton.disabled = !activeEntry && !extension;
+        this.stopActivityButton.querySelector('m3e-icon').setAttribute('name', extension ? 'more_time' : 'stop');
+        this.stopActivityButton.querySelector('span').textContent = extension ? '延长计时' : '停止计时';
 
         if (activeEntry) {
             this.currentTaskNameSpan.textContent = activeEntry.taskName;
@@ -835,14 +851,12 @@ class UI {
             Timer.startTimer(activeEntry.startTime, () => {
                 if (Date.now() >= this.nextFocusUpdate) this.updateFocusFeedback();
             });
-            this.stopActivityButton.disabled = false;
             this.startRestButton.disabled = activeEntry.taskId === REST_ID;
         } else {
             this.currentTaskNameSpan.textContent = '-- 无活动 --';
             this.updatePageTitle(); // 恢复默认标题
             Timer.stopTimer();
             updateTimerDisplay();
-            this.stopActivityButton.disabled = true;
             this.startRestButton.disabled = false;
         }
 

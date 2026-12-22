@@ -227,11 +227,46 @@ class AppState {
         return this.activeEntry;
     }
 
-    assessFocus(now, lastReminder = Storage.readFocusReminderSettings().last) {
-        const active = this.activeEntry;
+    getExtendableStop() {
+        const stop = this.history.at(-1);
+        if (this.activeEntry || stop?.type !== 'stop' || !stop.taskId || stop.taskId === REST_ID ||
+            stop.extended || !Number.isFinite(stop.timestamp)) return null;
+
+        const previous = this.history.at(-2);
+        const startTime = stop.startTime ?? (previous?.type === 'start' && previous.taskId === stop.taskId
+            ? previous.timestamp : stop.timestamp - stop.duration);
+        if (!Number.isFinite(startTime) || startTime > stop.timestamp) return null;
+        return { stop, startTime };
+    }
+
+    async extendLastTask() {
+        const candidate = this.getExtendableStop();
+        const now = Date.now();
+        if (!candidate || now < candidate.stop.timestamp) return false;
+
+        const { stop, startTime } = candidate;
+        const history = this.history;
+        const index = history.length - 1;
+        const entry = { ...stop, startTime, timestamp: now, duration: now - startTime, extended: true };
+        delete entry.focusScore;
+        // The extension confirms that this task continued past the original stop.
+        this.scoreActivityStop(entry, history.slice(0, index), true);
+        history[index] = entry;
+        try {
+            await Storage.saveHistory(history);
+        } catch (error) {
+            if (history[index] === entry) history[index] = stop;
+            throw error;
+        }
+        return true;
+    }
+
+    assessFocus(now, lastReminder = Storage.readFocusReminderSettings().last, {
+        active = this.activeEntry, history = this.history, confirmed = false
+    } = {}) {
         const sessionKey = active && JSON.stringify([active.taskId, active.startTime]);
-        const confirmed = lastReminder?.sessionKey === sessionKey && lastReminder?.confirmed === true;
-        return this.focusModel.assess(this.history, this.tasks, active, now, confirmed, {
+        const confirmedSession = confirmed || (lastReminder?.sessionKey === sessionKey && lastReminder?.confirmed === true);
+        return this.focusModel.assess(history, this.tasks, active, now, confirmedSession, {
             settings: this.timerSettings, policies: this.focusTimerPolicies
         });
     }
@@ -241,17 +276,20 @@ class AppState {
         const rest = taskId === REST_ID;
         const entry = { taskId, taskName, startTime, type: rest ? 'stop_rest' : 'stop', timestamp: endTime };
         if (duration !== undefined) entry.duration = duration;
+        this.scoreActivityStop(entry);
+        this.history.push(entry);
+    }
 
-        if (!rest && endTime > startTime) {
+    scoreActivityStop(entry, history = this.history, confirmed = false) {
+        if (entry.taskId !== REST_ID && entry.timestamp > entry.startTime) {
             try {
                 // Assess against the history that preceded this stop.
-                const { score } = this.assessFocus(endTime);
+                const { score } = this.assessFocus(entry.timestamp, undefined, { active: entry, history, confirmed });
                 if (Number.isFinite(score)) entry.focusScore = score;
             } catch (error) {
                 console.warn('无法记录任务专注分', error);
             }
         }
-        this.history.push(entry);
     }
 
     validateFocusTimerPolicy() {

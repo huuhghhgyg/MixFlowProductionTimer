@@ -105,20 +105,40 @@ export function focusSessionKey(taskId, start) {
     return `${start}:${taskId}`;
 }
 
+export function* activityIntervals(history, active, now = Date.now()) {
+    const starts = new Map();
+    const ordered = history.filter(entry => entry?.taskId && Number.isFinite(entry.timestamp))
+        .sort((a, b) => a.timestamp - b.timestamp);
+    for (const entry of ordered) {
+        const { taskId, taskName, type, timestamp, startTime, duration, focusScore } = entry;
+        if (type === 'start' || type === 'start_rest') {
+            starts.set(taskId, entry);
+        } else if (type === 'stop' || type === 'stop_rest') {
+            const previous = starts.get(taskId);
+            const start = startTime ?? previous?.timestamp ?? timestamp - duration;
+            if (Number.isFinite(start) && timestamp >= start) {
+                yield { taskId, taskName: taskName ?? previous?.taskName, start, end: timestamp, focusScore };
+            }
+            starts.delete(taskId);
+        }
+    }
+    if (active && Number.isFinite(active.startTime) && Number.isFinite(now) && now >= active.startTime) {
+        yield { taskId: active.taskId, taskName: active.taskName, start: active.startTime, end: now };
+    }
+}
+
 export function summarizeTaskDay(history, active, dayStart, dayEnd, now = Date.now()) {
     const tasks = new Map();
-    const starts = new Map();
     let restTime = 0;
     let scoredTime = 0;
     let weightedScore = 0;
 
-    const addInterval = (taskId, taskName, start, end, score) => {
-        if (!Number.isFinite(start) || !Number.isFinite(end)) return;
+    for (const { taskId, taskName, start, end, focusScore: score } of activityIntervals(history, active, now)) {
         const time = Math.min(end, dayEnd) - Math.max(start, dayStart);
-        if (time <= 0) return;
+        if (time <= 0) continue;
         if (taskId === REST_ID) {
             restTime += time;
-            return;
+            continue;
         }
 
         let task = tasks.get(taskId);
@@ -133,21 +153,7 @@ export function summarizeTaskDay(history, active, dayStart, dayEnd, now = Date.n
             scoredTime += time;
             weightedScore += score * time;
         }
-    };
-
-    const ordered = history.filter(entry => entry?.taskId && Number.isFinite(entry.timestamp))
-        .sort((a, b) => a.timestamp - b.timestamp);
-    for (const entry of ordered) {
-        const { taskId, taskName, type, timestamp, startTime, duration, focusScore } = entry;
-        if (type === 'start' || type === 'start_rest') {
-            starts.set(taskId, timestamp);
-        } else if (type === 'stop' || type === 'stop_rest') {
-            const start = startTime ?? starts.get(taskId) ?? timestamp - duration;
-            addInterval(taskId, taskName, start, timestamp, focusScore);
-            starts.delete(taskId);
-        }
     }
-    if (active) addInterval(active.taskId, active.taskName, active.startTime, now);
 
     return {
         tasks: Array.from(tasks.values(), ({ id, name, time, scoredTime, weightedScore }) => ({

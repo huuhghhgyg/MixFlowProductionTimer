@@ -3,6 +3,7 @@ import { STORAGE_KEYS } from './constants.js';
 import { HISTORY_WINDOW } from './focus-statistics.js';
 
 let pendingTaskWrite = Promise.resolve();
+let pendingHistoryWrite = Promise.resolve();
 
 function queueTaskWrite(save) {
     // Serialize task writes so a timer save cannot undo a more recent star change.
@@ -303,17 +304,23 @@ const Storage = {
         });
     },
 
-    async saveHistory(history) {
-        if (this.dataFolderHandle) {
-            try {
-                const fileHandle = await getFileHandle(this.dataFolderHandle, 'history.json', true);
-                await writeFile(fileHandle, history);
-                return;
-            } catch (error) {
-                console.error("Failed to save history to file system, saving to localStorage instead", error);
+    saveHistory(history) {
+        const folder = this.dataFolderHandle;
+        // A pending stop must be saved before its extended replacement.
+        const write = pendingHistoryWrite.then(async () => {
+            if (folder) {
+                try {
+                    const fileHandle = await getFileHandle(folder, 'history.json', true);
+                    await writeFile(fileHandle, history);
+                    return;
+                } catch (error) {
+                    console.error("Failed to save history to file system, saving to localStorage instead", error);
+                }
             }
-        }
-        localStorage.setItem(STORAGE_KEYS.HISTORY, JSON.stringify(history));
+            localStorage.setItem(STORAGE_KEYS.HISTORY, JSON.stringify(history));
+        });
+        pendingHistoryWrite = write.catch(() => {});
+        return write;
     },
 
     async saveActiveEntry(activeEntry) {
@@ -349,6 +356,7 @@ const Storage = {
 
     async clearAllData() {
         await pendingTaskWrite;
+        await pendingHistoryWrite;
         if (this.dataFolderHandle) {
             try {
                 // 删除文件系统中的文件

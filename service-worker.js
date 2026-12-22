@@ -1,4 +1,4 @@
-const CACHE_NAME = 'mfpt-cache-v5';
+const CACHE_NAME = 'mfpt-cache-v6';
 
 // 本地资源预缓存列表
 const ASSETS_TO_CACHE = [

@@ -62,9 +62,9 @@
                     <p id="currentTaskName" class="text-on-surface dark:text-on-surface-dark">-- 无活动 --</p>
                     <div class="timer mx-auto my-4 w-fit text-4xl sm:text-5xl font-medium text-primary tracking-[0.05em] tabular-nums" id="currentTimer">00:00:00</div>
                     <div class="activity-buttons flex gap-2 justify-center mt-4">
-                        <m3e-button variant="filled" id="stopActivityButton">
-                            <m3e-icon slot="icon" variant="rounded" name="stop"></m3e-icon>
-                            停止计时
+                        <m3e-button variant="filled" id="stopActivityButton" disabled>
+                            <m3e-icon slot="icon" variant="rounded" name="stop" aria-hidden="true"></m3e-icon>
+                            <span>停止计时</span>
                         </m3e-button>
                         <m3e-button variant="tonal" id="startRestButton">
                             <m3e-icon slot="icon" variant="rounded" name="coffee"></m3e-icon>

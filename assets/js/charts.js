@@ -1,5 +1,6 @@
 import appState from './core.js';
 import { REST_ID } from './constants.js';
+import { activityIntervals } from './focus-statistics.js';
 
 function formatLocalDate(date) {
     const year = String(date.getFullYear()).padStart(4, '0');
@@ -120,22 +121,20 @@ class Charts {
         const selectedDate = this.getSelectedDate();
         const startOfDay = new Date(selectedDate);
         startOfDay.setHours(0, 0, 0, 0);
-        const endOfDay = new Date(selectedDate);
-        endOfDay.setHours(23, 59, 59, 999);
+        const endOfDay = new Date(startOfDay);
+        endOfDay.setDate(endOfDay.getDate() + 1);
+        endOfDay.setHours(0, 0, 0, 0);
 
-        // 筛选当天的任务记录
-        const history = appState.getHistory();
-        const dayTasks = history.filter(record => {
-            const recordDate = new Date(record.timestamp);
-            return recordDate >= startOfDay && recordDate <= endOfDay;
-        });
-        const running = appState.getActiveEntry();
-        const activeEntry = running && new Date(running.startTime).toDateString() === selectedDate.toDateString()
-            ? running
-            : null;
+        const dayTasks = [];
+        for (const interval of activityIntervals(appState.getHistory(), appState.getActiveEntry())) {
+            const start = Math.max(interval.start, +startOfDay);
+            const end = Math.min(interval.end, +endOfDay);
+            const instant = interval.start === interval.end && interval.start >= +startOfDay && interval.start < +endOfDay;
+            if (end > start || instant) dayTasks.push({ ...interval, start, end });
+        }
 
         // 如果没有数据，显示空状态
-        const emptyChart = dayTasks.length === 0 && !activeEntry;
+        const emptyChart = dayTasks.length === 0;
         document.getElementById('ganttSummary').classList.toggle('sr-only', emptyChart);
         if (emptyChart) {
             this.updateGanttSummary(selectedDate, 0);
@@ -158,71 +157,20 @@ class Charts {
             return;
         }
 
-        // 获取任务列表
-        const tasks = new Set();
-        dayTasks.forEach(entry => tasks.add(entry.taskName));
-
-        // 确定时间轴范围
-        let timeRange = {
-            start: null,
-            end: null
-        };
-
-        // 找出当天最早和最晚的时间戳
-        dayTasks.forEach(record => {
-            const timestamp = new Date(record.timestamp);
-            if (!timeRange.start || timestamp < timeRange.start) {
-                timeRange.start = timestamp;
-            }
-            if (!timeRange.end || timestamp > timeRange.end) {
-                timeRange.end = timestamp;
-            }
-        });
-
-        // 如果当前有活动任务且是当天的，添加到任务列表中并更新结束时间
-        if (activeEntry) {
-            tasks.add(activeEntry.taskName);
-            const now = new Date();
-            if (!timeRange.end || now > timeRange.end) {
-                timeRange.end = now;
-            }
-            const activeStart = new Date(activeEntry.startTime);
-            if (!timeRange.start || activeStart < timeRange.start) {
-                timeRange.start = activeStart;
-            }
+        const taskList = Array.from(new Set(dayTasks.map(task => task.taskName)));
+        const timeMargin = 1000;
+        let first = dayTasks[0].start;
+        let last = dayTasks[0].end;
+        for (const task of dayTasks) {
+            first = Math.min(first, task.start);
+            last = Math.max(last, task.end);
         }
-
-        const taskList = Array.from(tasks);
-
-        // 添加一些边距到时间轴
-        const timeMargin = 1000; // 1000毫秒数
-        timeRange.start = new Date(timeRange.start.getTime() - timeMargin);
-        timeRange.end = new Date(timeRange.end.getTime() + timeMargin);
+        const timeRange = { start: new Date(first - timeMargin), end: new Date(last + timeMargin) };
 
         // 构建系列数据
         const series = [];
-        let currentStart = null;
-        let currentTask = null;
-
-        // 处理历史记录中的任务
-        const sortedHistory = [...dayTasks].sort((a, b) => a.timestamp - b.timestamp);
-        sortedHistory.forEach(entry => {
-            if (entry.type === 'start' || entry.type === 'start_rest') {
-                if (currentStart && currentTask) {
-                    this.addSeriesItem(series, currentTask, currentStart, entry.timestamp, taskList);
-                }
-                currentStart = entry.timestamp;
-                currentTask = entry;
-            } else if ((entry.type === 'stop' || entry.type === 'stop_rest') && currentStart && currentTask) {
-                this.addSeriesItem(series, currentTask, currentStart, entry.timestamp, taskList);
-                currentStart = null;
-                currentTask = null;
-            }
-        });
-
-        // 添加当前活动的任务
-        if (activeEntry) {
-            this.addSeriesItem(series, activeEntry, activeEntry.startTime, Date.now(), taskList);
+        for (const task of dayTasks) {
+            this.addSeriesItem(series, task, task.start, task.end, taskList);
         }
         this.updateGanttSummary(selectedDate, series.length);
 
@@ -403,36 +351,24 @@ class Charts {
             dateData.set(formatLocalDate(d), 0);
         }
 
-        // 计算每天的工作时长（分钟）
-        const history = appState.getHistory();
-        const sortedHistory = [...history].sort((a, b) => a.timestamp - b.timestamp);
-        let currentStarts = {};
-
-        sortedHistory.forEach(entry => {
-            const date = formatLocalDate(new Date(entry.timestamp));
-            
-            if (entry.type === 'start' || entry.type === 'start_rest') {
-                currentStarts[entry.taskId] = entry.timestamp;
-            } else if (entry.type === 'stop' || entry.type === 'stop_rest') {
-                const startTime = currentStarts[entry.taskId];
-                if (startTime) {
-                    const duration = (entry.timestamp - startTime) / (1000 * 60);
-                    if (entry.taskId !== REST_ID && dateData.has(date)) {
-                        dateData.set(date, (dateData.get(date) || 0) + duration);
-                    }
-                    delete currentStarts[entry.taskId];
-                }
-            }
-        });
-
-        // 添加当前活动的时长
-        const activeEntry = appState.getActiveEntry();
-        if (activeEntry && activeEntry.taskId !== REST_ID) {
-            const now = Date.now();
-            const date = formatLocalDate(new Date(now));
-            const duration = (now - activeEntry.startTime) / (1000 * 60);
-            if (dateData.has(date)) {
-                dateData.set(date, (dateData.get(date) || 0) + duration);
+        // 计时跨天时，每天只统计当天的时长。
+        const rangeStart = new Date(yearAgo);
+        rangeStart.setHours(0, 0, 0, 0);
+        const rangeEnd = new Date(today);
+        rangeEnd.setDate(rangeEnd.getDate() + 1);
+        rangeEnd.setHours(0, 0, 0, 0);
+        for (const { taskId, start, end } of activityIntervals(appState.getHistory(), appState.getActiveEntry())) {
+            if (taskId === REST_ID) continue;
+            let cursor = Math.max(start, +rangeStart);
+            const limit = Math.min(end, +rangeEnd);
+            while (cursor < limit) {
+                const nextDay = new Date(cursor);
+                const date = formatLocalDate(nextDay);
+                nextDay.setDate(nextDay.getDate() + 1);
+                nextDay.setHours(0, 0, 0, 0);
+                const next = Math.min(+nextDay, limit);
+                dateData.set(date, (dateData.get(date) ?? 0) + (next - cursor) / 60_000);
+                cursor = next;
             }
         }
 
